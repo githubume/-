@@ -1,6 +1,6 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
-import { AnalysisReport, ContractBackground, RiskLevel } from "./types";
+import { AnalysisReport, ContractBackground, RiskLevel, AnalysisMode } from "./types";
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
@@ -54,44 +54,49 @@ const ANALYSIS_SCHEMA = {
     },
     missingClauses: {
       type: Type.ARRAY,
-      items: { type: Type.STRING }
+      items: { type: Type.STRING },
+      description: "Missing terms for contracts, or Missing Evidence/Action points for cases"
     },
     triggerLawyer: { type: Type.BOOLEAN },
     lawyerTriggers: {
       type: Type.ARRAY,
       items: { type: Type.STRING }
     },
-    summary: { type: Type.STRING, description: "A brief summary of the contract content for audit purposes" }
+    summary: { type: Type.STRING }
   },
   required: ["overallLevel", "redRisks", "yellowRisks", "missingClauses", "triggerLawyer", "lawyerTriggers", "summary"]
 };
 
-export const analyzeContract = async (
+export const analyzeCore = async (
+  mode: AnalysisMode,
   text: string,
   background: ContractBackground
 ): Promise<AnalysisReport> => {
+  const isContract = mode === 'CONTRACT';
+  
+  const systemInstruction = isContract 
+    ? "你是一个专业的法务合同预筛器。定位：合规第一站，提供可控、可留痕的非法律意见。任务：识别合同风险，给出修改建议。"
+    : "你是一个专业的案情法律辅导器。定位：合规第一站，提供案情诊断、风险点识别及行动对策（非正式法律意见）。";
+
   const prompt = `
-    你是一个专业的法务合同预筛器。
-    任务：分析以下合同文本，识别法律风险。
+    ${systemInstruction}
     
-    定位：合同风险预筛（非法律意见）。
+    分析对象：${isContract ? '合同条款文本' : '案情/问题描述'}
     背景信息：
-    - 合同类型：${background.type}
-    - 我的角色：${background.myRole}
-    - 金额区间：${background.amountRange}
+    - ${isContract ? '合同类型' : '涉及领域'}：${isContract ? background.type : background.legalArea}
+    - 我的角色/处境：${background.myRole}
+    - 涉及金额：${background.amountRange}
     - 紧迫程度：${background.urgency}
-    - 谈判地位：${background.negotiationPower}
     
-    红线升级机制（如果触发，必须在 triggerLawyer 中标记为 true）：
-    1. 无限责任或责任限额远超合同金额
-    2. 知识产权(IP)全归对方
-    3. 对方拥有单方解除权且不予赔偿
-    4. 验收标准完全由对方主观决定
-    5. 争议管辖地明显不利且处于不可更改状态
+    红线升级机制（符合以下任一请设置 triggerLawyer: true）：
+    ${isContract 
+      ? "1.无限责任 2.IP权丧失 3.单方不对等解除权 4.管辖地严重不利 5.验收主观陷阱" 
+      : "1.刑事法律风险 2.证据灭失紧迫性 3.诉讼时效即将届满 4.涉及国家/商业秘密 5.对方采取激进保全手段"}
     
-    请严格按照定义的 JSON Schema 输出分析结果。
-    合同文本内容：
-    ${text.substring(0, 10000)} // 截断防止超出 token 限制
+    请严格按 JSON 格式输出结果。
+    
+    具体内容：
+    ${text.substring(0, 10000)}
   `;
 
   const response = await ai.models.generateContent({
@@ -108,10 +113,11 @@ export const analyzeContract = async (
   
   return {
     ...rawResult,
+    mode,
     auditInfo: {
-      version: "v1.0.4-MVP",
+      version: "v1.1.0-DualMode",
       timestamp: new Date().toLocaleString(),
-      traceId: `TRACE-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+      traceId: `TID-${mode.charAt(0)}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
       summary: rawResult.summary
     }
   };

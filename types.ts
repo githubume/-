@@ -5,12 +5,15 @@ export enum RiskLevel {
   HIGH = 'HIGH'
 }
 
+export type AnalysisMode = 'CONTRACT' | 'CONSULT';
+
 export interface ContractBackground {
   type: string;
-  myRole: '甲方' | '乙方';
+  myRole: string;
   amountRange: string;
   urgency: string;
   negotiationPower: string;
+  legalArea?: string; // For Consultation
 }
 
 export interface RiskPoint {
@@ -23,10 +26,11 @@ export interface RiskPoint {
 }
 
 export interface AnalysisReport {
+  mode: AnalysisMode;
   overallLevel: RiskLevel;
   redRisks: RiskPoint[];
   yellowRisks: RiskPoint[];
-  missingClauses: string[];
+  missingClauses: string[]; // Or 'Action Items' for consult
   triggerLawyer: boolean;
   lawyerTriggers: string[];
   auditInfo: {
