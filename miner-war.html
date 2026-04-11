@@ -1,0 +1,1408 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Miner War: Auto-Battle Strategy</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            overflow: hidden;
+        }
+        
+        #gameContainer {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            padding: 10px;
+        }
+        
+        #topBar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 20px;
+            background: #16213e;
+            border-radius: 8px;
+            margin-bottom: 10px;
+        }
+        
+        .resourceGroup {
+            display: flex;
+            gap: 20px;
+        }
+        
+        .resource {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        
+        .resource-icon {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+        }
+        
+        .gold-icon {
+            background: #ffd700;
+        }
+        
+        .pop-icon {
+            background: #4CAF50;
+        }
+        
+        #gameCanvas {
+            flex: 1;
+            background: #0f0f23;
+            border-radius: 8px;
+            border: 2px solid #333;
+        }
+        
+        #bottomBar {
+            display: flex;
+            gap: 10px;
+            padding: 10px;
+            background: #16213e;
+            border-radius: 8px;
+            margin-top: 10px;
+            overflow-x: auto;
+        }
+        
+        .unitCard {
+            min-width: 100px;
+            padding: 10px;
+            background: #1a1a2e;
+            border: 2px solid #333;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            text-align: center;
+        }
+        
+        .unitCard:hover:not(.disabled):not(.locked) {
+            background: #2a2a4e;
+            transform: translateY(-2px);
+        }
+        
+        .unitCard.disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        
+        .unitCard.locked {
+            opacity: 0.3;
+            cursor: not-allowed;
+            position: relative;
+        }
+        
+        .unitCard.locked::after {
+            content: '🔒';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 24px;
+        }
+        
+        .unitCard.selected {
+            border-color: #4CAF50;
+            box-shadow: 0 0 10px #4CAF50;
+        }
+        
+        .unitName {
+            font-weight: bold;
+            margin-bottom: 5px;
+            font-size: 14px;
+        }
+        
+        .unitCost {
+            color: #ffd700;
+            font-size: 12px;
+        }
+        
+        .unitPop {
+            color: #4CAF50;
+            font-size: 12px;
+        }
+        
+        .unitCooldown {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 3px;
+            background: rgba(76, 175, 80, 0.5);
+            border-radius: 0 0 8px 8px;
+        }
+        
+        #messageArea {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            padding: 40px 60px;
+            border-radius: 15px;
+            text-align: center;
+            display: none;
+            z-index: 1000;
+        }
+        
+        #messageArea h1 {
+            font-size: 36px;
+            margin-bottom: 20px;
+        }
+        
+        #messageArea button {
+            padding: 15px 40px;
+            font-size: 18px;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-top: 20px;
+        }
+        
+        #messageArea button:hover {
+            background: #45a049;
+        }
+        
+        .player-color { color: #4CAF50; }
+        .ai-color { color: #f44336; }
+        .time-display { font-size: 20px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <div id="topBar">
+            <div class="resourceGroup">
+                <div class="resource">
+                    <div class="resource-icon gold-icon"></div>
+                    <span class="player-color">玩家金币：<span id="playerGold">100</span></span>
+                </div>
+                <div class="resource">
+                    <div class="resource-icon pop-icon"></div>
+                    <span class="player-color">人口：<span id="playerPop">0</span>/<span id="playerPopMax">20</span></span>
+                </div>
+            </div>
+            <div class="time-display">⏱️ <span id="gameTime">0:00</span></div>
+            <div class="resourceGroup">
+                <div class="resource">
+                    <span class="ai-color">敌方金币：<span id="aiGold">100</span></span>
+                    <div class="resource-icon gold-icon"></div>
+                </div>
+                <div class="resource">
+                    <span class="ai-color">敌方人口：<span id="aiPop">0</span>/<span id="aiPopMax">20</span></span>
+                    <div class="resource-icon pop-icon"></div>
+                </div>
+            </div>
+        </div>
+        
+        <canvas id="gameCanvas"></canvas>
+        
+        <div id="bottomBar">
+            <!-- 单位卡片由 JS 动态生成 -->
+        </div>
+    </div>
+    
+    <div id="messageArea">
+        <h1 id="messageTitle">游戏结束</h1>
+        <p id="messageText"></p>
+        <button onclick="restartGame()">重新开始</button>
+    </div>
+
+    <script>
+// ============================================================
+// 常量定义
+// ============================================================
+
+const UNIT_TYPES = {
+    MINER: 'miner',
+    SOLDIER: 'soldier',
+    SHIELD: 'shield',
+    BOMBER: 'bomber',
+    ARTILLERY: 'artillery',
+    TANK: 'tank',
+    HELICOPTER: 'helicopter'
+};
+
+const UNIT_CONFIG = {
+    [UNIT_TYPES.MINER]: {
+        name: '矿工',
+        cost: 25,
+        hp: 20,
+        attack: 0,
+        speed: 5,
+        range: 0,
+        population: 1,
+        cooldown: 1.5,
+        unlockTime: 0,
+        color: '#FFD700',
+        radius: 8
+    },
+    [UNIT_TYPES.SOLDIER]: {
+        name: '小兵',
+        cost: 50,
+        hp: 30,
+        attack: 3,
+        speed: 5,
+        range: 25,
+        population: 1,
+        cooldown: 1.0,
+        unlockTime: 0,
+        color: '#4CAF50',
+        radius: 10
+    },
+    [UNIT_TYPES.SHIELD]: {
+        name: '盾牌兵',
+        cost: 60,
+        hp: 80,
+        attack: 0,
+        speed: 5,
+        range: 0,
+        population: 1,
+        cooldown: 1.5,
+        unlockTime: 0,
+        color: '#2196F3',
+        radius: 11
+    },
+    [UNIT_TYPES.BOMBER]: {
+        name: '爆破兵',
+        cost: 80,
+        hp: 20,
+        attack: 50,
+        speed: 5,
+        range: 30,
+        population: 1,
+        cooldown: 2.0,
+        unlockTime: 0,
+        color: '#FF5722',
+        radius: 9
+    },
+    [UNIT_TYPES.ARTILLERY]: {
+        name: '大炮兵',
+        cost: 120,
+        hp: 50,
+        attack: 80,
+        speed: 2,
+        range: 200,
+        population: 2,
+        cooldown: 3.0,
+        unlockTime: 90,
+        color: '#9C27B0',
+        radius: 12
+    },
+    [UNIT_TYPES.TANK]: {
+        name: '坦克',
+        cost: 140,
+        hp: 100,
+        attack: 80,
+        speed: 3,
+        range: 40,
+        population: 3,
+        cooldown: 3.5,
+        unlockTime: 150,
+        color: '#795548',
+        radius: 14
+    },
+    [UNIT_TYPES.HELICOPTER]: {
+        name: '直升机',
+        cost: 160,
+        hp: 70,
+        attack: 120,
+        speed: 7,
+        range: 50,
+        population: 3,
+        cooldown: 4.0,
+        unlockTime: 210,
+        color: '#00BCD4',
+        radius: 10
+    }
+};
+
+const FACTION = {
+    PLAYER: 'player',
+    AI: 'ai'
+};
+
+const STATE = {
+    IDLE: 'idle',
+    MOVING: 'moving',
+    ATTACKING: 'attacking',
+    MINING: 'mining',
+    RETURNING: 'returning',
+    EXPLODING: 'exploding',
+    DEPLOYING: 'deploying'
+};
+
+const CANVAS_WIDTH = 1200;
+const CANVAS_HEIGHT = 500;
+const BASE_HP = 1000;
+const POPULATION_CAP = 20;
+const INITIAL_GOLD = 100;
+const MINE_COUNT = 6;
+const MINE_INITIAL_GOLD = 100;
+const MINER_CARRY_AMOUNT = 5;
+
+// ============================================================
+// 游戏状态类
+// ============================================================
+
+class GameState {
+    constructor() {
+        this.currentTime = 0;
+        this.playerGold = INITIAL_GOLD;
+        this.aiGold = INITIAL_GOLD;
+        this.playerPopulation = 0;
+        this.aiPopulation = 0;
+        this.populationCap = POPULATION_CAP;
+        this.gameOver = false;
+        this.winner = null;
+        this.units = [];
+        this.mines = [];
+        this.bases = [];
+        this.unitIdCounter = 0;
+        this.lastTime = 0;
+    }
+    
+    reset() {
+        this.currentTime = 0;
+        this.playerGold = INITIAL_GOLD;
+        this.aiGold = INITIAL_GOLD;
+        this.playerPopulation = 0;
+        this.aiPopulation = 0;
+        this.gameOver = false;
+        this.winner = null;
+        this.units = [];
+        this.mines = [];
+        this.bases = [];
+        this.unitIdCounter = 0;
+        
+        // 初始化基地
+        this.bases = [
+            {
+                faction: FACTION.PLAYER,
+                hp: BASE_HP,
+                maxHp: BASE_HP,
+                position: { x: 50, y: CANVAS_HEIGHT / 2 }
+            },
+            {
+                faction: FACTION.AI,
+                hp: BASE_HP,
+                maxHp: BASE_HP,
+                position: { x: CANVAS_WIDTH - 50, y: CANVAS_HEIGHT / 2 }
+            }
+        ];
+        
+        // 初始化矿点
+        const minePositions = [
+            { x: CANVAS_WIDTH * 0.2, y: CANVAS_HEIGHT * 0.3 },
+            { x: CANVAS_WIDTH * 0.2, y: CANVAS_HEIGHT * 0.7 },
+            { x: CANVAS_WIDTH * 0.4, y: CANVAS_HEIGHT * 0.25 },
+            { x: CANVAS_WIDTH * 0.4, y: CANVAS_HEIGHT * 0.75 },
+            { x: CANVAS_WIDTH * 0.6, y: CANVAS_HEIGHT * 0.3 },
+            { x: CANVAS_WIDTH * 0.6, y: CANVAS_HEIGHT * 0.7 }
+        ];
+        
+        for (let i = 0; i < MINE_COUNT; i++) {
+            this.mines.push({
+                id: i,
+                position: minePositions[i],
+                remainingGold: MINE_INITIAL_GOLD,
+                active: true
+            });
+        }
+    }
+    
+    createUnit(type, faction) {
+        const config = UNIT_CONFIG[type];
+        if (!config) return null;
+        
+        const unit = {
+            id: this.unitIdCounter++,
+            type: type,
+            faction: faction,
+            hp: config.hp,
+            maxHp: config.hp,
+            attack: config.attack,
+            speed: config.speed,
+            range: config.range,
+            cost: config.cost,
+            population: config.population,
+            position: {
+                x: faction === FACTION.PLAYER ? 100 : CANVAS_WIDTH - 100,
+                y: CANVAS_HEIGHT / 2 + (Math.random() - 0.5) * 60
+            },
+            state: STATE.IDLE,
+            cooldownTimer: 0,
+            attackTimer: 0,
+            target: null,
+            targetId: null,
+            alive: true,
+            specialData: {},
+            moveOffset: { x: 0, y: 0 }
+        };
+        
+        // 特殊单位初始化
+        if (type === UNIT_TYPES.MINER) {
+            unit.state = STATE.MOVING;
+            this.assignMineToMiner(unit);
+        } else if (type === UNIT_TYPES.ARTILLERY) {
+            unit.state = STATE.DEPLOYING;
+            unit.specialData.deployed = false;
+            unit.specialData.deployTimer = 1.0;
+        }
+        
+        this.units.push(unit);
+        
+        if (faction === FACTION.PLAYER) {
+            this.playerPopulation += config.population;
+            this.playerGold -= config.cost;
+        } else {
+            this.aiPopulation += config.population;
+            this.aiGold -= config.cost;
+        }
+        
+        return unit;
+    }
+    
+    assignMineToMiner(miner) {
+        // 寻找最近的可用矿点
+        let nearestMine = null;
+        let nearestDist = Infinity;
+        
+        for (const mine of this.mines) {
+            if (!mine.active || mine.remainingGold <= 0) continue;
+            
+            const dist = this.distance(miner.position, mine.position);
+            if (dist < nearestDist) {
+                nearestDist = dist;
+                nearestMine = mine;
+            }
+        }
+        
+        if (nearestMine) {
+            miner.specialData.targetMineId = nearestMine.id;
+        }
+    }
+    
+    distance(pos1, pos2) {
+        return Math.sqrt((pos1.x - pos2.x) ** 2 + (pos1.y - pos2.y) ** 2);
+    }
+    
+    removeUnit(unit) {
+        const index = this.units.indexOf(unit);
+        if (index !== -1) {
+            this.units.splice(index, 1);
+            
+            if (unit.faction === FACTION.PLAYER) {
+                this.playerPopulation -= unit.population;
+            } else {
+                this.aiPopulation -= unit.population;
+            }
+        }
+    }
+}
+
+// ============================================================
+// 单位管理器
+// ============================================================
+
+class UnitManager {
+    constructor(gameState) {
+        this.gameState = gameState;
+    }
+    
+    update(deltaTime) {
+        for (const unit of this.gameState.units) {
+            if (!unit.alive) continue;
+            
+            // 更新计时器
+            if (unit.cooldownTimer > 0) {
+                unit.cooldownTimer -= deltaTime;
+            }
+            if (unit.attackTimer > 0) {
+                unit.attackTimer -= deltaTime;
+            }
+            
+            // 根据类型和状态更新行为
+            switch (unit.type) {
+                case UNIT_TYPES.MINER:
+                    this.updateMiner(unit, deltaTime);
+                    break;
+                case UNIT_TYPES.BOMBER:
+                    this.updateBomber(unit, deltaTime);
+                    break;
+                case UNIT_TYPES.ARTILLERY:
+                    this.updateArtillery(unit, deltaTime);
+                    break;
+                default:
+                    this.updateCombatUnit(unit, deltaTime);
+            }
+        }
+    }
+    
+    updateMiner(unit, deltaTime) {
+        const config = UNIT_CONFIG[unit.type];
+        
+        if (unit.state === STATE.MOVING) {
+            // 前往矿点
+            const mine = this.gameState.mines.find(m => m.id === unit.specialData.targetMineId);
+            
+            if (!mine || !mine.active || mine.remainingGold <= 0) {
+                // 矿点失效，寻找新矿点
+                this.gameState.assignMineToMiner(unit);
+                const newMine = this.gameState.mines.find(m => m.id === unit.specialData.targetMineId);
+                if (!newMine) {
+                    // 没有可用矿点，矿工退役
+                    unit.alive = false;
+                    return;
+                }
+            }
+            
+            this.moveTo(unit, mine.position, deltaTime);
+            
+            if (this.gameState.distance(unit.position, mine.position) < config.radius + 15) {
+                unit.state = STATE.MINING;
+                unit.specialData.mineTimer = 0.5; // 采集时间
+            }
+        } else if (unit.state === STATE.MINING) {
+            unit.specialData.mineTimer -= deltaTime;
+            
+            if (unit.specialData.mineTimer <= 0) {
+                const mine = this.gameState.mines.find(m => m.id === unit.specialData.targetMineId);
+                
+                if (mine && mine.active && mine.remainingGold > 0) {
+                    // 采集金币
+                    const carryAmount = Math.min(MINER_CARRY_AMOUNT, mine.remainingGold);
+                    mine.remainingGold -= carryAmount;
+                    unit.specialData.carryGold = carryAmount;
+                    
+                    if (mine.remainingGold <= 0) {
+                        mine.active = false;
+                    }
+                    
+                    // 返回基地
+                    unit.state = STATE.RETURNING;
+                } else {
+                    // 矿点失效，寻找新矿点
+                    this.gameState.assignMineToMiner(unit);
+                    const newMine = this.gameState.mines.find(m => m.id === unit.specialData.targetMineId);
+                    if (newMine) {
+                        unit.state = STATE.MOVING;
+                    } else {
+                        unit.alive = false;
+                    }
+                }
+            }
+        } else if (unit.state === STATE.RETURNING) {
+            // 返回基地结算
+            const base = this.gameState.bases.find(b => b.faction === unit.faction);
+            this.moveTo(unit, base.position, deltaTime);
+            
+            if (this.gameState.distance(unit.position, base.position) < config.radius + 30) {
+                // 结算金币
+                if (unit.specialData.carryGold) {
+                    if (unit.faction === FACTION.PLAYER) {
+                        this.gameState.playerGold += unit.specialData.carryGold;
+                    } else {
+                        this.gameState.aiGold += unit.specialData.carryGold;
+                    }
+                    unit.specialData.carryGold = 0;
+                }
+                
+                // 继续下一轮采集
+                unit.state = STATE.MOVING;
+                this.gameState.assignMineToMiner(unit);
+            }
+        }
+    }
+    
+    updateBomber(unit, deltaTime) {
+        const config = UNIT_CONFIG[unit.type];
+        
+        if (unit.state === STATE.EXPLODING) {
+            unit.specialData.explodeTimer -= deltaTime;
+            
+            if (unit.specialData.explodeTimer <= 0) {
+                // 执行爆炸
+                this.explodeBomber(unit);
+                unit.alive = false;
+            }
+            return;
+        }
+        
+        // 寻找最近敌人
+        const enemy = this.findNearestEnemy(unit);
+        
+        if (enemy) {
+            const dist = this.gameState.distance(unit.position, enemy.position);
+            
+            if (dist <= config.range + enemy.radius) {
+                // 接触敌人，开始爆炸
+                unit.state = STATE.EXPLODING;
+                unit.specialData.explodeTimer = 0.3;
+            } else {
+                // 向敌人移动
+                this.moveTo(unit, enemy.position, deltaTime);
+            }
+        } else {
+            // 没有敌人，向敌方基地移动
+            const enemyBase = this.gameState.bases.find(b => b.faction !== unit.faction);
+            const distToBase = this.gameState.distance(unit.position, enemyBase.position);
+            
+            if (distToBase <= config.range + 50) {
+                // 接触基地，爆炸
+                unit.state = STATE.EXPLODING;
+                unit.specialData.explodeTimer = 0.3;
+            } else {
+                this.moveTo(unit, enemyBase.position, deltaTime);
+            }
+        }
+    }
+    
+    explodeBomber(bomber) {
+        const config = UNIT_CONFIG[UNIT_TYPES.BOMBER];
+        const explosionRange = config.range;
+        
+        // 对范围内所有敌人造成伤害
+        for (const unit of this.gameState.units) {
+            if (!unit.alive || unit.faction === bomber.faction) continue;
+            
+            const dist = this.gameState.distance(bomber.position, unit.position);
+            if (dist <= explosionRange) {
+                unit.hp -= config.attack;
+                if (unit.hp <= 0) {
+                    unit.alive = false;
+                }
+            }
+        }
+        
+        // 对敌方基地造成伤害
+        const enemyBase = this.gameState.bases.find(b => b.faction !== bomber.faction);
+        const distToBase = this.gameState.distance(bomber.position, enemyBase.position);
+        if (distToBase <= explosionRange + 50) {
+            enemyBase.hp -= config.attack;
+        }
+    }
+    
+    updateArtillery(unit, deltaTime) {
+        const config = UNIT_CONFIG[unit.type];
+        
+        if (unit.state === STATE.DEPLOYING) {
+            unit.specialData.deployTimer -= deltaTime;
+            
+            if (unit.specialData.deployTimer <= 0) {
+                unit.state = STATE.IDLE;
+                unit.specialData.deployed = true;
+                // 向前移动一小步后固定
+                const forward = unit.faction === FACTION.PLAYER ? 1 : -1;
+                unit.position.x += forward * 30;
+            }
+            return;
+        }
+        
+        // 部署完成后，只攻击不移动
+        if (unit.specialData.deployed) {
+            unit.attackTimer -= deltaTime;
+            
+            if (unit.attackTimer <= 0) {
+                const enemy = this.findNearestEnemy(unit);
+                
+                if (enemy && this.gameState.distance(unit.position, enemy.position) <= config.range) {
+                    // 攻击
+                    enemy.hp -= unit.attack;
+                    if (enemy.hp <= 0) {
+                        enemy.alive = false;
+                    }
+                    unit.attackTimer = 2.5; // 攻击间隔
+                }
+            }
+        }
+    }
+    
+    updateCombatUnit(unit, deltaTime) {
+        const config = UNIT_CONFIG[unit.type];
+        
+        // 攻击冷却
+        unit.attackTimer -= deltaTime;
+        
+        // 寻找目标
+        const enemy = this.findNearestEnemy(unit);
+        
+        if (enemy) {
+            const dist = this.gameState.distance(unit.position, enemy.position);
+            
+            if (dist <= config.range + (enemy.radius || 10)) {
+                // 在攻击范围内
+                unit.state = STATE.ATTACKING;
+                
+                if (unit.attackTimer <= 0 && unit.attack > 0) {
+                    // 攻击
+                    enemy.hp -= unit.attack;
+                    if (enemy.hp <= 0) {
+                        enemy.alive = false;
+                    }
+                    unit.attackTimer = 1.0; // 默认攻击间隔
+                }
+            } else {
+                // 追击敌人
+                unit.state = STATE.MOVING;
+                this.moveToWithCollision(unit, enemy.position, deltaTime);
+            }
+        } else {
+            // 没有敌人，向敌方基地前进
+            const enemyBase = this.gameState.bases.find(b => b.faction !== unit.faction);
+            const distToBase = this.gameState.distance(unit.position, enemyBase.position);
+            
+            if (distToBase <= config.range + 50) {
+                // 攻击基地
+                unit.state = STATE.ATTACKING;
+                
+                if (unit.attackTimer <= 0 && unit.attack > 0) {
+                    enemyBase.hp -= unit.attack;
+                    unit.attackTimer = 1.0;
+                }
+            } else {
+                unit.state = STATE.MOVING;
+                this.moveToWithCollision(unit, enemyBase.position, deltaTime);
+            }
+        }
+    }
+    
+    moveTo(unit, targetPos, deltaTime) {
+        const config = UNIT_CONFIG[unit.type];
+        const dx = targetPos.x - unit.position.x;
+        const dy = targetPos.y - unit.position.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        
+        if (dist > 1) {
+            const moveX = (dx / dist) * unit.speed * deltaTime;
+            const moveY = (dy / dist) * unit.speed * deltaTime;
+            
+            unit.position.x += moveX;
+            unit.position.y += moveY;
+        }
+    }
+    
+    moveToWithCollision(unit, targetPos, deltaTime) {
+        const config = UNIT_CONFIG[unit.type];
+        const isHelicopter = unit.type === UNIT_TYPES.HELICOPTER;
+        
+        // 直升机不受地面阻挡
+        if (isHelicopter) {
+            this.moveTo(unit, targetPos, deltaTime);
+            return;
+        }
+        
+        const dx = targetPos.x - unit.position.x;
+        const dy = targetPos.y - unit.position.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        
+        if (dist > 1) {
+            let moveX = (dx / dist) * unit.speed * deltaTime;
+            let moveY = (dy / dist) * unit.speed * deltaTime;
+            
+            // 简单的碰撞避免
+            for (const other of this.gameState.units) {
+                if (!other.alive || other === unit || other.type === UNIT_TYPES.HELICOPTER) continue;
+                if (other.faction === unit.faction) continue; // 只避开敌人
+                
+                const otherConfig = UNIT_CONFIG[other.type];
+                const combinedRadius = config.radius + otherConfig.radius;
+                const distToOther = this.gameState.distance(unit.position, other.position);
+                
+                if (distToOther < combinedRadius) {
+                    // 推开
+                    const pushX = unit.position.x - other.position.x;
+                    const pushY = unit.position.y - other.position.y;
+                    const pushDist = Math.sqrt(pushX * pushX + pushY * pushY);
+                    
+                    if (pushDist > 0) {
+                        moveX += (pushX / pushDist) * 2;
+                        moveY += (pushY / pushDist) * 2;
+                    }
+                }
+            }
+            
+            // 边界限制
+            unit.position.x = Math.max(config.radius, Math.min(CANVAS_WIDTH - config.radius, unit.position.x + moveX));
+            unit.position.y = Math.max(config.radius, Math.min(CANVAS_HEIGHT - config.radius, unit.position.y + moveY));
+        }
+    }
+    
+    findNearestEnemy(unit) {
+        let nearest = null;
+        let nearestDist = Infinity;
+        
+        for (const other of this.gameState.units) {
+            if (!other.alive || other.faction === unit.faction) continue;
+            
+            // 直升机优先打击后排
+            if (unit.type === UNIT_TYPES.HELICOPTER) {
+                const base = this.gameState.bases.find(b => b.faction === unit.faction);
+                const distToBase = this.gameState.distance(other.position, base.position);
+                // 优先打击离己方基地远的敌人（敌方后排）
+                if (distToBase > 200) {
+                    const dist = this.gameState.distance(unit.position, other.position);
+                    if (dist < nearestDist) {
+                        nearestDist = dist;
+                        nearest = other;
+                    }
+                }
+            } else {
+                const dist = this.gameState.distance(unit.position, other.position);
+                if (dist < nearestDist) {
+                    nearestDist = dist;
+                    nearest = other;
+                }
+            }
+        }
+        
+        return nearest;
+    }
+}
+
+// ============================================================
+// AI 控制器
+// ============================================================
+
+class AIController {
+    constructor(gameState) {
+        this.gameState = gameState;
+        this.decisionTimer = 0;
+        this.minerCount = 0;
+        this.soldierCount = 0;
+        this.shieldCount = 0;
+    }
+    
+    update(deltaTime) {
+        this.decisionTimer -= deltaTime;
+        
+        if (this.decisionTimer <= 0) {
+            this.makeDecision();
+            this.decisionTimer = 0.5 + Math.random() * 0.5; // 每 0.5-1 秒决策一次
+        }
+    }
+    
+    makeDecision() {
+        if (this.gameState.gameOver) return;
+        
+        // 统计当前单位数量
+        this.countUnits();
+        
+        const currentTime = this.gameState.currentTime;
+        
+        // 1. 开局优先出矿工
+        if (this.minerCount < 2) {
+            this.trySpawnUnit(UNIT_TYPES.MINER);
+            return;
+        }
+        
+        // 2. 保持至少 3 个矿工
+        if (this.minerCount < 3 && this.canAfford(UNIT_TYPES.MINER)) {
+            this.trySpawnUnit(UNIT_TYPES.MINER);
+            return;
+        }
+        
+        // 3. 根据时间解锁高级单位
+        if (currentTime >= 210 && this.canAfford(UNIT_TYPES.HELICOPTER)) {
+            if (Math.random() < 0.3) {
+                this.trySpawnUnit(UNIT_TYPES.HELICOPTER);
+                return;
+            }
+        }
+        
+        if (currentTime >= 150 && this.canAfford(UNIT_TYPES.TANK)) {
+            if (Math.random() < 0.4) {
+                this.trySpawnUnit(UNIT_TYPES.TANK);
+                return;
+            }
+        }
+        
+        if (currentTime >= 90 && this.canAfford(UNIT_TYPES.ARTILLERY)) {
+            if (Math.random() < 0.3) {
+                this.trySpawnUnit(UNIT_TYPES.ARTILLERY);
+                return;
+            }
+        }
+        
+        if (currentTime >= 60 && this.canAfford(UNIT_TYPES.BOMBER)) {
+            // 敌方单位密集时出爆破兵
+            if (this.isEnemyClustered()) {
+                this.trySpawnUnit(UNIT_TYPES.BOMBER);
+                return;
+            }
+        }
+        
+        // 4. 根据战场情况补兵
+        const playerUnits = this.gameState.units.filter(u => u.alive && u.faction === FACTION.PLAYER);
+        const hasStrongFrontline = playerUnits.some(u => 
+            u.type === UNIT_TYPES.SHIELD || u.type === UNIT_TYPES.TANK
+        );
+        
+        if (hasStrongFrontline && this.canAfford(UNIT_TYPES.BOMBER)) {
+            this.trySpawnUnit(UNIT_TYPES.BOMBER);
+            return;
+        }
+        
+        // 5. 优先补盾兵如果前线薄弱
+        if (this.shieldCount < 2 && this.canAfford(UNIT_TYPES.SHIELD)) {
+            this.trySpawnUnit(UNIT_TYPES.SHIELD);
+            return;
+        }
+        
+        // 6. 默认补小兵
+        if (this.canAfford(UNIT_TYPES.SOLDIER)) {
+            this.trySpawnUnit(UNIT_TYPES.SOLDIER);
+        }
+    }
+    
+    countUnits() {
+        this.minerCount = 0;
+        this.soldierCount = 0;
+        this.shieldCount = 0;
+        
+        for (const unit of this.gameState.units) {
+            if (!unit.alive || unit.faction !== FACTION.AI) continue;
+            
+            switch (unit.type) {
+                case UNIT_TYPES.MINER:
+                    this.minerCount++;
+                    break;
+                case UNIT_TYPES.SOLDIER:
+                    this.soldierCount++;
+                    break;
+                case UNIT_TYPES.SHIELD:
+                    this.shieldCount++;
+                    break;
+            }
+        }
+    }
+    
+    canAfford(unitType) {
+        const config = UNIT_CONFIG[unitType];
+        if (this.gameState.aiGold < config.cost) return false;
+        if (this.gameState.aiPopulation + config.population > this.gameState.populationCap) return false;
+        if (this.gameState.currentTime < config.unlockTime) return false;
+        return true;
+    }
+    
+    trySpawnUnit(unitType) {
+        if (this.canAfford(unitType)) {
+            this.gameState.createUnit(unitType, FACTION.AI);
+        }
+    }
+    
+    isEnemyClustered() {
+        const playerUnits = this.gameState.units.filter(u => 
+            u.alive && u.faction === FACTION.PLAYER && u.type !== UNIT_TYPES.MINER
+        );
+        
+        if (playerUnits.length < 3) return false;
+        
+        // 检查是否有多个单位聚集在一起
+        for (let i = 0; i < playerUnits.length; i++) {
+            let clusterCount = 1;
+            for (let j = i + 1; j < playerUnits.length; j++) {
+                const dist = this.gameState.distance(playerUnits[i].position, playerUnits[j].position);
+                if (dist < 50) {
+                    clusterCount++;
+                }
+            }
+            if (clusterCount >= 3) return true;
+        }
+        
+        return false;
+    }
+}
+
+// ============================================================
+// 游戏管理器
+// ============================================================
+
+class GameManager {
+    constructor() {
+        this.canvas = document.getElementById('gameCanvas');
+        this.ctx = this.canvas.getContext('2d');
+        this.canvas.width = CANVAS_WIDTH;
+        this.canvas.height = CANVAS_HEIGHT;
+        
+        this.gameState = new GameState();
+        this.unitManager = new UnitManager(this.gameState);
+        this.aiController = new AIController(this.gameState);
+        
+        this.unitCooldowns = {};
+        this.selectedUnitType = null;
+        
+        this.initUI();
+        this.bindEvents();
+        
+        this.lastTime = performance.now();
+        this.running = true;
+        
+        this.gameLoop();
+    }
+    
+    initUI() {
+        const bottomBar = document.getElementById('bottomBar');
+        bottomBar.innerHTML = '';
+        
+        for (const [type, config] of Object.entries(UNIT_CONFIG)) {
+            const card = document.createElement('div');
+            card.className = 'unitCard';
+            card.dataset.type = type;
+            card.innerHTML = `
+                <div class="unitName">${config.name}</div>
+                <div class="unitCost">💰 ${config.cost}</div>
+                <div class="unitPop">👥 ${config.population}</div>
+                <div class="unitCooldown" style="display:none;"></div>
+            `;
+            bottomBar.appendChild(card);
+        }
+    }
+    
+    bindEvents() {
+        const cards = document.querySelectorAll('.unitCard');
+        cards.forEach(card => {
+            card.addEventListener('click', () => {
+                const type = card.dataset.type;
+                this.onUnitCardClick(type);
+            });
+        });
+    }
+    
+    onUnitCardClick(type) {
+        if (this.gameState.gameOver) return;
+        
+        const config = UNIT_CONFIG[type];
+        
+        // 检查是否已解锁
+        if (this.gameState.currentTime < config.unlockTime) {
+            return;
+        }
+        
+        // 检查冷却
+        if (this.unitCooldowns[type] && this.unitCooldowns[type] > 0) {
+            return;
+        }
+        
+        // 检查资源和人口
+        if (this.gameState.playerGold < config.cost) {
+            return;
+        }
+        
+        if (this.gameState.playerPopulation + config.population > this.gameState.populationCap) {
+            return;
+        }
+        
+        // 创建单位
+        this.gameState.createUnit(type, FACTION.PLAYER);
+        
+        // 设置冷却
+        this.unitCooldowns[type] = config.cooldown;
+    }
+    
+    updateUI() {
+        // 更新资源显示
+        document.getElementById('playerGold').textContent = Math.floor(this.gameState.playerGold);
+        document.getElementById('playerPop').textContent = this.gameState.playerPopulation;
+        document.getElementById('playerPopMax').textContent = this.gameState.populationCap;
+        document.getElementById('aiGold').textContent = Math.floor(this.gameState.aiGold);
+        document.getElementById('aiPop').textContent = this.gameState.aiPopulation;
+        
+        // 更新时间显示
+        const minutes = Math.floor(this.gameState.currentTime / 60);
+        const seconds = Math.floor(this.gameState.currentTime % 60);
+        document.getElementById('gameTime').textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+        
+        // 更新单位卡片状态
+        const cards = document.querySelectorAll('.unitCard');
+        cards.forEach(card => {
+            const type = card.dataset.type;
+            const config = UNIT_CONFIG[type];
+            
+            // 检查解锁状态
+            if (this.gameState.currentTime < config.unlockTime) {
+                card.classList.add('locked');
+                card.classList.remove('disabled');
+            } else {
+                card.classList.remove('locked');
+                
+                // 检查是否可购买
+                const canAfford = this.gameState.playerGold >= config.cost;
+                const hasPopSpace = this.gameState.playerPopulation + config.population <= this.gameState.populationCap;
+                const onCooldown = this.unitCooldowns[type] && this.unitCooldowns[type] > 0;
+                
+                if (canAfford && hasPopSpace && !onCooldown) {
+                    card.classList.remove('disabled');
+                } else {
+                    card.classList.add('disabled');
+                }
+            }
+            
+            // 更新冷却条
+            const cooldownBar = card.querySelector('.unitCooldown');
+            if (this.unitCooldowns[type] && this.unitCooldowns[type] > 0) {
+                cooldownBar.style.display = 'block';
+                const ratio = this.unitCooldowns[type] / config.cooldown;
+                cooldownBar.style.width = `${ratio * 100}%`;
+            } else {
+                cooldownBar.style.display = 'none';
+            }
+        });
+        
+        // 更新基地血量显示（可以在画布上显示）
+    }
+    
+    checkGameOver() {
+        for (const base of this.gameState.bases) {
+            if (base.hp <= 0) {
+                this.gameState.gameOver = true;
+                this.gameState.winner = base.faction === FACTION.PLAYER ? FACTION.AI : FACTION.PLAYER;
+                this.showGameOver();
+                return true;
+            }
+        }
+        return false;
+    }
+    
+    showGameOver() {
+        const messageArea = document.getElementById('messageArea');
+        const title = document.getElementById('messageTitle');
+        const text = document.getElementById('messageText');
+        
+        if (this.gameState.winner === FACTION.PLAYER) {
+            title.textContent = '🎉 胜利!';
+            title.style.color = '#4CAF50';
+            text.textContent = '你成功摧毁了敌方基地!';
+        } else {
+            title.textContent = '💀 失败!';
+            title.style.color = '#f44336';
+            text.textContent = '你的基地被摧毁了...';
+        }
+        
+        messageArea.style.display = 'block';
+    }
+    
+    gameLoop() {
+        if (!this.running) return;
+        
+        const currentTime = performance.now();
+        const deltaTime = (currentTime - this.lastTime) / 1000;
+        this.lastTime = currentTime;
+        
+        if (!this.gameState.gameOver) {
+            // 更新时间
+            this.gameState.currentTime += deltaTime;
+            
+            // 更新单位
+            this.unitManager.update(deltaTime);
+            
+            // 更新 AI
+            this.aiController.update(deltaTime);
+            
+            // 更新冷却
+            for (const type in this.unitCooldowns) {
+                if (this.unitCooldowns[type] > 0) {
+                    this.unitCooldowns[type] -= deltaTime;
+                }
+            }
+            
+            // 清理死亡单位
+            this.gameState.units = this.gameState.units.filter(u => u.alive);
+            
+            // 检查游戏结束
+            this.checkGameOver();
+        }
+        
+        // 渲染
+        this.render();
+        
+        // 更新 UI
+        this.updateUI();
+        
+        requestAnimationFrame(() => this.gameLoop());
+    }
+    
+    render() {
+        const ctx = this.ctx;
+        
+        // 清空画布
+        ctx.fillStyle = '#0f0f23';
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+        
+        // 绘制中线
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(CANVAS_WIDTH / 2, 0);
+        ctx.lineTo(CANVAS_WIDTH / 2, CANVAS_HEIGHT);
+        ctx.stroke();
+        
+        // 绘制矿点
+        for (const mine of this.gameState.mines) {
+            this.renderMine(ctx, mine);
+        }
+        
+        // 绘制基地
+        for (const base of this.gameState.bases) {
+            this.renderBase(ctx, base);
+        }
+        
+        // 绘制单位
+        for (const unit of this.gameState.units) {
+            this.renderUnit(ctx, unit);
+        }
+    }
+    
+    renderMine(ctx, mine) {
+        if (!mine.active || mine.remainingGold <= 0) return;
+        
+        const x = mine.position.x;
+        const y = mine.position.y;
+        
+        // 矿点外观
+        ctx.fillStyle = '#8B4513';
+        ctx.beginPath();
+        ctx.arc(x, y, 20, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // 金矿光泽
+        ctx.fillStyle = '#FFD700';
+        ctx.beginPath();
+        ctx.arc(x - 5, y - 5, 8, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // 剩余金币显示
+        ctx.fillStyle = '#fff';
+        ctx.font = '12px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${mine.remainingGold}`, x, y + 35);
+    }
+    
+    renderBase(ctx, base) {
+        const x = base.position.x;
+        const y = base.position.y;
+        const isPlayer = base.faction === FACTION.PLAYER;
+        
+        // 基地主体
+        ctx.fillStyle = isPlayer ? '#4CAF50' : '#f44336';
+        ctx.fillRect(x - 40, y - 40, 80, 80);
+        
+        // 基地边框
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x - 40, y - 40, 80, 80);
+        
+        // 血量条背景
+        ctx.fillStyle = '#333';
+        ctx.fillRect(x - 40, y - 55, 80, 10);
+        
+        // 血量条
+        const hpRatio = base.hp / base.maxHp;
+        ctx.fillStyle = hpRatio > 0.5 ? '#4CAF50' : hpRatio > 0.25 ? '#FF9800' : '#f44336';
+        ctx.fillRect(x - 40, y - 55, 80 * hpRatio, 10);
+        
+        // 血量文字
+        ctx.fillStyle = '#fff';
+        ctx.font = '12px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${Math.floor(base.hp)}/${base.maxHp}`, x, y - 60);
+        
+        // 基地标识
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 14px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(isPlayer ? '玩家基地' : '敌方基地', x, y + 60);
+    }
+    
+    renderUnit(ctx, unit) {
+        const config = UNIT_CONFIG[unit.type];
+        const x = unit.position.x;
+        const y = unit.position.y;
+        
+        // 单位身体
+        ctx.fillStyle = config.color;
+        ctx.beginPath();
+        ctx.arc(x, y, config.radius, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // 单位边框（区分阵营）
+        ctx.strokeStyle = unit.faction === FACTION.PLAYER ? '#4CAF50' : '#f44336';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        
+        // 血量条背景
+        const barWidth = config.radius * 2;
+        const barHeight = 4;
+        ctx.fillStyle = '#333';
+        ctx.fillRect(x - barWidth / 2, y - config.radius - 8, barWidth, barHeight);
+        
+        // 血量条
+        const hpRatio = unit.hp / unit.maxHp;
+        ctx.fillStyle = hpRatio > 0.5 ? '#4CAF50' : hpRatio > 0.25 ? '#FF9800' : '#f44336';
+        ctx.fillRect(x - barWidth / 2, y - config.radius - 8, barWidth * hpRatio, barHeight);
+        
+        // 特殊状态指示
+        if (unit.type === UNIT_TYPES.MINER && unit.specialData.carryGold) {
+            // 携带金币的矿工显示金币图标
+            ctx.fillStyle = '#FFD700';
+            ctx.font = '10px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('💰', x, y - config.radius - 12);
+        }
+        
+        if (unit.type === UNIT_TYPES.BOMBER && unit.state === STATE.EXPLODING) {
+            // 爆破兵爆炸闪烁
+            ctx.fillStyle = `rgba(255, 100, 0, ${Math.random()})`;
+            ctx.beginPath();
+            ctx.arc(x, y, config.radius + 5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        // 大炮兵部署状态
+        if (unit.type === UNIT_TYPES.ARTILLERY && !unit.specialData.deployed) {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.font = '10px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('部署中...', x, y - config.radius - 12);
+        }
+    }
+}
+
+// ============================================================
+// 全局函数
+// ============================================================
+
+let gameManager = null;
+
+function startGame() {
+    document.getElementById('messageArea').style.display = 'none';
+    gameManager = new GameManager();
+}
+
+function restartGame() {
+    if (gameManager) {
+        gameManager.running = false;
+    }
+    startGame();
+}
+
+// 启动游戏
+startGame();
+    </script>
+</body>
+</html>
